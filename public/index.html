@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PetAlerta — MVP AV3</title>
+  <link rel="stylesheet" href="/vendor/leaflet.css" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topo">
+    <div>
+      <h1>🐾 PetAlerta</h1>
+      <p class="subtitulo">Rede de animais perdidos e encontrados — MVP AV3</p>
+    </div>
+
+    <div id="area-login" class="login">
+      <label for="select-tutor">Entrar como:</label>
+      <select id="select-tutor"></select>
+      <button id="btn-login" class="primario">Entrar</button>
+    </div>
+
+    <div id="area-usuario" class="usuario oculto">
+      <span id="usuario-logado"></span>
+      <button id="btn-sair" class="secundario">Sair</button>
+    </div>
+  </header>
+
+  <nav id="tabs" class="tabs oculto">
+    <button data-tab="animais" class="ativo">Meus animais</button>
+    <button data-tab="novo-alerta">Novo alerta</button>
+    <button data-tab="mapa">Mapa e busca</button>
+    <button data-tab="historico">Histórico</button>
+    <button data-tab="notificacoes">
+      Notificações <span id="badge-notificacoes" class="badge">0</span>
+    </button>
+  </nav>
+
+  <main class="conteudo">
+    <!-- ABA: ANIMAIS -->
+    <section id="tab-animais" class="tab ativo">
+      <h2>Meus animais</h2>
+
+      <form id="form-animal" class="cartao formulario">
+        <h3>Cadastrar animal</h3>
+        <div class="linha">
+          <input id="animal-nome" placeholder="Nome do animal" required />
+          <select id="animal-especie">
+            <option value="cachorro">Cachorro</option>
+            <option value="gato">Gato</option>
+            <option value="ave">Ave</option>
+            <option value="outro">Outro</option>
+          </select>
+        </div>
+        <input
+          id="animal-atributos"
+          placeholder='Atributos em JSON: {"porte":"medio","cor":"caramelo"}'
+        />
+        <button type="submit" class="primario">Cadastrar animal</button>
+      </form>
+
+      <div id="lista-animais" class="grade"></div>
+    </section>
+
+    <!-- ABA: NOVO ALERTA -->
+    <section id="tab-novo-alerta" class="tab">
+      <h2>Novo alerta</h2>
+
+      <form id="form-alerta" class="cartao formulario">
+        <div class="linha">
+          <label>
+            Tipo
+            <select id="alerta-tipo">
+              <option value="perdido">Perdido</option>
+              <option value="encontrado">Encontrado</option>
+            </select>
+          </label>
+
+          <label id="campo-animal">
+            Animal
+            <select id="alerta-animal"></select>
+          </label>
+
+          <label id="campo-especie" class="oculto">
+            Espécie (opcional)
+            <select id="alerta-especie">
+              <option value="">Não sei / não informar</option>
+              <option value="cachorro">Cachorro</option>
+              <option value="gato">Gato</option>
+              <option value="ave">Ave</option>
+              <option value="outro">Outro</option>
+            </select>
+          </label>
+        </div>
+
+        <textarea id="alerta-descricao" placeholder="Descrição do ocorrido"></textarea>
+
+        <p class="ajuda">Clique no mapa para marcar a localização aproximada:</p>
+        <div id="mapa-alerta" class="mapa"></div>
+        <p id="coords-alerta" class="coords">Nenhum ponto selecionado.</p>
+
+        <button type="submit" class="primario">Registrar alerta</button>
+        <p id="msg-alerta" class="mensagem"></p>
+      </form>
+    </section>
+
+    <!-- ABA: MAPA E BUSCA -->
+    <section id="tab-mapa" class="tab">
+      <h2>Mapa e busca por proximidade</h2>
+
+      <div class="cartao controles">
+        <label>
+          Raio (km)
+          <input id="busca-raio" type="number" value="5" min="1" max="50" />
+        </label>
+
+        <label>
+          Tipo
+          <select id="busca-tipo">
+            <option value="">Todos</option>
+            <option value="perdido">Perdido</option>
+            <option value="encontrado">Encontrado</option>
+          </select>
+        </label>
+
+        <label>
+          Espécie
+          <select id="busca-especie">
+            <option value="">Todas</option>
+            <option value="cachorro">Cachorro</option>
+            <option value="gato">Gato</option>
+            <option value="ave">Ave</option>
+            <option value="outro">Outro</option>
+          </select>
+        </label>
+
+        <button id="btn-buscar" class="primario">Buscar</button>
+      </div>
+
+      <p class="ajuda">Clique no mapa para definir o centro da busca.</p>
+      <div id="mapa-busca" class="mapa"></div>
+      <p id="meta-busca" class="coords"></p>
+      <div id="resultados-busca" class="grade"></div>
+    </section>
+
+    <!-- ABA: HISTÓRICO -->
+    <section id="tab-historico" class="tab">
+      <h2>Histórico de alertas</h2>
+      <div id="lista-historico" class="grade"></div>
+    </section>
+
+    <!-- ABA: NOTIFICAÇÕES -->
+    <section id="tab-notificacoes" class="tab">
+      <h2>Notificações</h2>
+      <div id="lista-notificacoes" class="grade"></div>
+    </section>
+
+    <!-- DETALHE DO ALERTA -->
+    <section id="detalhe" class="oculto">
+      <button id="btn-voltar" class="secundario">← Voltar</button>
+      <h2>Detalhe do alerta</h2>
+      <div id="conteudo-detalhe" class="cartao"></div>
+
+      <h3>Linha do tempo</h3>
+      <div id="timeline" class="timeline"></div>
+
+      <h3>Adicionar comentário</h3>
+      <form id="form-comentario" class="cartao formulario">
+        <input id="comentario-texto" placeholder="Escreva um comentário" required />
+        <button type="submit" class="primario">Comentar</button>
+      </form>
+
+      <h3>Mudar status</h3>
+      <div id="botoes-status" class="botoes-status"></div>
+    </section>
+  </main>
+
+  <footer class="rodape">
+    <span>PetAlerta — MVP da AV3 · MongoDB + Node.js + Leaflet</span>
+  </footer>
+
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

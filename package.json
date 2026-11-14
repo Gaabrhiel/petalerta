@@ -1,0 +1,23 @@
+{
+  "name": "petalerta",
+  "version": "1.0.0",
+  "description": "PetAlerta MVP - AV3 Sistemas de Banco de Dados II",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "db:init": "node database/init.js",
+    "mongo:start": "bash scripts/start-mongo.sh",
+    "bench": "node scripts/benchmark.js"
+  },
+  "keywords": [],
+  "author": "Equipe PetAlerta",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mongodb": "^7.9.0"
+  }
+}
