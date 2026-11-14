@@ -1,0 +1,44 @@
+# docker-compose.yml
+# Alternativa ao scripts/start-mongo.sh — use se você tiver o plugin do Compose:
+#   docker compose up -d
+#
+# Decisão de escopo: aqui só sobe a INFRAESTRUTURA (banco + interface).
+# A API roda com `npm start`, para o ciclo de desenvolvimento não exigir
+# rebuild de imagem a cada alteração no código.
+#
+# Instalação do plugin (Ubuntu/Pop!_OS):
+#   sudo apt install docker-compose-v2
+
+services:
+  mongo:
+    image: mongo:7.0
+    container_name: petalerta-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      # Volume nomeado: os dados sobrevivem a `docker compose down`.
+      # Use `docker compose down -v` para apagar de verdade.
+      - petalerta-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongo-express:
+    image: mongo-express:1.0.2-20
+    container_name: petalerta-mongo-express
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017
+      # PoC local: sem senha. Em ambiente real, use usuário/senha.
+      ME_CONFIG_BASICAUTH: "false"
+
+volumes:
+  petalerta-mongo-data:

@@ -8,6 +8,7 @@
     "dev": "node --watch server.js",
     "db:init": "node database/init.js",
     "mongo:start": "bash scripts/start-mongo.sh",
+    "mongo:shell": "docker exec -it petalerta-mongo mongosh petalerta",
     "bench": "node scripts/benchmark.js"
   },
   "keywords": [],

@@ -24,7 +24,7 @@ cd petalerta
 # 2. instalar as dependências (só na primeira vez)
 npm install
 
-# 3. subir o MongoDB no Docker
+# 3. subir a infraestrutura (MongoDB + interface web do banco)
 npm run mongo:start
 
 # 4. criar coleções, validadores, índices e dados de teste
@@ -36,6 +36,10 @@ npm start
 
 Abra **http://localhost:3000** no navegador.
 Login de teste: escolha **Ana Souza** ou **Bruno Lima** (não há senha nesta PoC).
+
+**Para ver o banco sem instalar nada:** **http://localhost:8081** (Mongo Express).
+Escolha o banco `petalerta` e navegue pelas coleções.
+Pelo terminal: `npm run mongo:shell`.
 
 Para parar: `Ctrl+C` no terminal da API. O MongoDB continua rodando
 (`docker stop petalerta-mongo` para desligar).
@@ -52,13 +56,16 @@ petalerta/
 ├── server.js                 ← API REST (todas as rotas e regras de negócio)
 ├── src/db.js                 ← conexão única com o MongoDB (reutilizada)
 ├── database/init.js          ← cria coleções + validadores + índices + seed
-├── scripts/start-mongo.sh    ← sobe o MongoDB no Docker
+├── scripts/start-mongo.sh    ← sobe MongoDB + Mongo Express (interface web)
 ├── scripts/benchmark.js      ← mede a busca geoespacial (com e sem índice)
 ├── public/
 │   ├── index.html            ← estrutura da tela (uma página só)
 │   ├── style.css             ← aparência
 │   ├── app.js                ← lógica do navegador (fetch + Leaflet)
 │   └── vendor/               ← Leaflet baixado localmente (funciona sem internet)
+├── docs/CONTRIBUINDO.md      ← guia da equipe: rodar, convenções, Git, o que não fazer
+├── docker-compose.yml        ← infra via Compose (alternativa ao script)
+├── DIARIO.md                 ← registro diário do que foi aprendido
 ├── .env                      ← configuração local (porta e endereço do banco)
 └── package.json              ← dependências e comandos npm
 ```
@@ -271,7 +278,7 @@ Por que percentil e não média: a média esconde a cauda. O que o usuário sent
 | Simplificação | Por quê | Como seria na versão completa |
 |---|---|---|
 | Login sem senha (só e-mail) | o foco da AV3 é a integração NoSQL, não autenticação | senha com `bcrypt` + JWT com expiração e refresh |
-| Sem Docker Compose | o plugin não existe nesta máquina | `docker-compose.yml` com API + Mongo + volume |
+| Sem Docker Compose | o plugin não existe nesta máquina | `docker-compose.yml` incluído; nesta máquina o caminho é `npm run mongo:start` |
 | Replica set e sharding não rodam | exigem 3 nós; inviável na máquina da apresentação | scripts e decisão documentados na AV2 |
 | Fotos por URL | upload exigiria armazenamento de arquivos | GridFS ou S3, com validação de mime e tamanho |
 | Sem WebSocket | polling na troca de aba é suficiente para a PoC | notificações em tempo real com `changeStreams` (que exigem replica set) |
@@ -293,7 +300,8 @@ saber — e você sabe explicar o que ficou de fora.
 | Mapa cinza | sem internet (tiles) | normal; listas e busca continuam |
 | `Cannot use $geoNear` | falta índice `2dsphere` | `npm run db:init` |
 | Alerta 409 sem motivo aparente | já existe perdido ativo do animal | resolva/cancele o anterior |
-| `docker: unknown command: compose` | plugin ausente | use `npm run mongo:start` |
+| `docker: unknown command: compose` | plugin ausente | use `npm run mongo:start` (ou instale `docker-compose-v2`) |
+| Mongo Express em branco | container da interface caiu | `bash scripts/start-mongo.sh` |
 
 ---
 
