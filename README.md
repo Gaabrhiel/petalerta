@@ -64,9 +64,11 @@ petalerta/
 │   ├── app.js                ← lógica do navegador (fetch + Leaflet)
 │   └── vendor/               ← Leaflet baixado localmente (funciona sem internet)
 ├── docs/CONTRIBUINDO.md      ← guia da equipe: rodar, convenções, Git, o que não fazer
+├── docs/HISTORICO.md         ← como o projeto foi construído, decisão por decisão
+├── docs/ROTEIRO-DEMO.md      ← roteiro do vídeo de demonstração (3 min)
 ├── docker-compose.yml        ← infra via Compose (alternativa ao script)
 ├── DIARIO.md                 ← registro diário do que foi aprendido
-├── .env                      ← configuração local (porta e endereço do banco)
+├── .env.example              ← modelo de configuração (copie para .env; o .env não vai no Git)
 └── package.json              ← dependências e comandos npm
 ```
 
