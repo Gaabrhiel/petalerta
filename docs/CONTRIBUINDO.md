@@ -4,7 +4,7 @@ Documento para a equipe. Se você só tem 5 minutos, leia a seção 1 e a 6.
 
 ---
 
-## 1. Subir o projeto em 2 comandos
+## 1. Subir o projeto em 5 minutos
 
 ```bash
 cd petalerta
