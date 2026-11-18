@@ -17,6 +17,10 @@ npm start            # API + interface em http://localhost:3000
 > Se você tem o plugin do Docker Compose: `docker compose up -d` faz o papel do
 > `npm run mongo:start`. Para instalar: `sudo apt install docker-compose-v2`.
 
+> ⚠️ **`npm run db:init` é destrutivo.** Ele faz `drop()` nas quatro coleções e
+> recria do zero com o seed. Use na primeira subida ou quando quiser voltar a um
+> estado conhecido — mas saiba que qualquer alerta criado por você será perdido.
+
 ### Onde olhar
 
 | Endereço | O que é |
