@@ -1,13 +1,24 @@
+import Image from "next/image";
+
 export default function Footer() {
   return (
     <footer className="pet-footer py-5">
       <div className="container">
         <div className="row align-items-center g-4">
           <div className="col-md-6">
-            <h4 className="fw-bold">
-              <i className="bi bi-heart-fill me-2" aria-hidden="true"></i>
-              PetAlerta
-            </h4>
+            <div className="d-flex align-items-center gap-2 mb-3">
+              <Image
+                src="/images/logo.svg"
+                alt=""
+                width={40}
+                height={40}
+                unoptimized
+              />
+
+              <h4 className="fw-bold mb-0">
+                PetAlerta
+              </h4>
+            </div>
 
             <p className="mb-0">
               Conectando pessoas, reencontrando famílias.
