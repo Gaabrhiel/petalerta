@@ -1,13 +1,17 @@
 // database/init.js
 // Cria as coleções com validadores, os índices e a massa de teste.
 //
-// ATENÇÃO: este script APAGA e recria as coleções do banco "petalerta".
+// Inicializa apenas bancos sem colecoes do PetAlerta.
 // Use apenas em desenvolvimento/demonstração.
 //
 // Como rodar:
 //   npm run db:init
 
 require('dotenv').config();
+const bcrypt = require('bcryptjs');
+const {
+  aproximarLocalizacao,
+} = require('../src/geo');
 
 const { MongoClient, ObjectId } = require('mongodb');
 
@@ -27,25 +31,53 @@ function distanciaMetros([lng1, lat1], [lng2, lat2]) {
 }
 
 async function main() {
+  const senhaAna = process.env.SEED_SENHA_ANA;
+  const senhaBruno = process.env.SEED_SENHA_BRUNO;
+
+  function senhaValida(senha) {
+    return typeof senha === 'string' &&
+      senha.length >= 8 &&
+      Buffer.byteLength(senha, 'utf8') <= 72;
+  }
+
+  if (!senhaValida(senhaAna) || !senhaValida(senhaBruno)) {
+    throw new Error(
+      'Defina SEED_SENHA_ANA e SEED_SENHA_BRUNO com senhas validas.'
+    );
+  }
+
+  if (senhaAna === senhaBruno) {
+    throw new Error('As senhas iniciais devem ser diferentes.');
+  }
+
+  const senhaHashAna = await bcrypt.hash(senhaAna, 12);
+  const senhaHashBruno = await bcrypt.hash(senhaBruno, 12);
+
   const client = new MongoClient(uri);
   await client.connect();
   const db = client.db(dbName);
 
-  console.log(`[init] conectado em ${uri} / ${dbName}`);
+  console.log(`[init] conectado ao banco "${dbName}"`);
 
   // -------------------------------------------------------------------------
-  // 1. Apagar coleções antigas (idempotência)
+  // 1. Verificar se o banco pode ser inicializado
   // -------------------------------------------------------------------------
   const colecoes = ['tutores', 'animais', 'alertas', 'notificacoes'];
 
-  for (const nome of colecoes) {
-    try {
-      await db.collection(nome).drop();
-      console.log(`[init] coleção "${nome}" apagada`);
-    } catch (e) {
-      if (e.code !== 26) throw e; // 26 = NamespaceNotFound
-    }
+  const existentes = await db.listCollections(
+    { name: { $in: colecoes } },
+    { nameOnly: true }
+  ).toArray();
+
+  if (existentes.length > 0) {
+    await client.close();
+
+    throw new Error(
+      'Inicializacao bloqueada: o banco ja possui colecoes do PetAlerta.'
+    );
   }
+
+  console.log('[init] Banco disponivel para inicializacao.');
 
   // -------------------------------------------------------------------------
   // 2. Criar coleções com validadores de esquema
@@ -55,11 +87,16 @@ async function main() {
     validator: {
       $jsonSchema: {
         bsonType: 'object',
-        required: ['nome', 'email', 'criadoEm'],
+        required: ['nome', 'email', 'criadoEm', 'senhaHash'],
         properties: {
           nome: { bsonType: 'string' },
           email: { bsonType: 'string' },
           telefone: { bsonType: 'string' },
+          senhaHash: {
+            bsonType: 'string',
+            pattern: '^\\$2[aby]\\$[0-9]{2}\\$[./A-Za-z0-9]{53}$',
+          },
+          senhaAtualizadaEm: { bsonType: 'date' },
           criadoEm: { bsonType: 'date' },
         },
       },
@@ -92,7 +129,14 @@ async function main() {
     validator: {
       $jsonSchema: {
         bsonType: 'object',
-        required: ['tipo', 'tutorId', 'localizacao', 'status', 'criadoEm'],
+        required: [
+          'tipo',
+          'tutorId',
+          'localizacao',
+          'localizacaoAproximada',
+          'status',
+          'criadoEm',
+        ],
         properties: {
           tipo: { enum: ['perdido', 'encontrado'] },
           tutorId: { bsonType: 'objectId' },
@@ -108,6 +152,9 @@ async function main() {
                 bsonType: 'array',
                 minItems: 2,
                 maxItems: 2,
+                items: {
+                  bsonType: ['double', 'int', 'long', 'decimal'],
+                },
               },
             },
           },
@@ -120,6 +167,9 @@ async function main() {
                 bsonType: 'array',
                 minItems: 2,
                 maxItems: 2,
+                items: {
+                  bsonType: ['double', 'int', 'long', 'decimal'],
+                },
               },
             },
           },
@@ -189,6 +239,11 @@ async function main() {
     { localizacao: '2dsphere' },
     { name: 'geo_2dsphere' }
   );
+
+  await db.collection('alertas').createIndex(
+    { localizacaoAproximada: '2dsphere' },
+    { name: 'geo_aproximada_2dsphere' }
+  );
   await db.collection('alertas').createIndex(
     { tipo: 1, status: 1, especie: 1, criadoEm: -1 },
     { name: 'busca_alertas' }
@@ -201,8 +256,11 @@ async function main() {
     { animalId: 1, tipo: 1 },
     {
       unique: true,
-      partialFilterExpression: { tipo: 'perdido', status: 'ativo' },
-      name: 'um_perdido_ativo_por_animal',
+      partialFilterExpression: {
+        tipo: 'perdido',
+        status: { $in: ['ativo', 'em_atendimento'] },
+      },
+      name: 'um_perdido_aberto_por_animal',
     }
   );
   await db.collection('alertas').createIndex(
@@ -233,12 +291,16 @@ async function main() {
     {
       nome: 'Ana Souza',
       email: 'ana@exemplo.com',
+      senhaHash: senhaHashAna,
+      senhaAtualizadaEm: agora,
       telefone: '(92) 99999-0001',
       criadoEm: diasAtras(10),
     },
     {
       nome: 'Bruno Lima',
       email: 'bruno@exemplo.com',
+      senhaHash: senhaHashBruno,
+      senhaAtualizadaEm: agora,
       telefone: '(92) 99999-0002',
       criadoEm: diasAtras(9),
     },
@@ -297,7 +359,7 @@ async function main() {
       especie: 'cachorro',
       descricao: 'Rex fugiu perto da praça do centro.',
       localizacao: { type: 'Point', coordinates: centro },
-      localizacaoAproximada: { type: 'Point', coordinates: centro },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: centro }),
       status: 'ativo',
       fotos: ['https://placehold.co/600x400?text=Rex+perdido'],
       timeline: [
@@ -320,7 +382,7 @@ async function main() {
       especie: 'cachorro',
       descricao: 'Cão caramelo encontrado na avenida, muito dócil.',
       localizacao: { type: 'Point', coordinates: perto1km },
-      localizacaoAproximada: { type: 'Point', coordinates: perto1km },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: perto1km }),
       status: 'ativo',
       fotos: ['https://placehold.co/600x400?text=Cao+encontrado'],
       timeline: [
@@ -343,7 +405,7 @@ async function main() {
       especie: 'gato',
       descricao: 'Mel saiu pelo portão e não voltou.',
       localizacao: { type: 'Point', coordinates: perto3km },
-      localizacaoAproximada: { type: 'Point', coordinates: perto3km },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: perto3km }),
       status: 'ativo',
       fotos: ['https://placehold.co/600x400?text=Mel+perdida'],
       timeline: [
@@ -366,7 +428,7 @@ async function main() {
       especie: 'cachorro',
       descricao: 'Thor fugiu durante o passeio.',
       localizacao: { type: 'Point', coordinates: perto5km },
-      localizacaoAproximada: { type: 'Point', coordinates: perto5km },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: perto5km }),
       status: 'ativo',
       fotos: [],
       timeline: [
@@ -389,7 +451,7 @@ async function main() {
       especie: 'cachorro',
       descricao: 'Alerta antigo já resolvido, mantido no histórico.',
       localizacao: { type: 'Point', coordinates: longe12km },
-      localizacaoAproximada: { type: 'Point', coordinates: longe12km },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: longe12km }),
       status: 'resolvido',
       fotos: [],
       timeline: [
@@ -422,7 +484,7 @@ async function main() {
       especie: 'gato',
       descricao: 'Gato preto encontrado miando perto do mercado.',
       localizacao: { type: 'Point', coordinates: perto3kmGato },
-      localizacaoAproximada: { type: 'Point', coordinates: perto3kmGato },
+      localizacaoAproximada: aproximarLocalizacao({ type: 'Point', coordinates: perto3kmGato }),
       status: 'ativo',
       fotos: [],
       timeline: [

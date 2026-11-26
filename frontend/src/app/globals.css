@@ -1028,3 +1028,19 @@ a {
     font-size: 20px;
   }
 }
+
+/* =========================================
+   PADRONIZACAO GLOBAL DO RODAPE
+========================================= */
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.pet-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+}

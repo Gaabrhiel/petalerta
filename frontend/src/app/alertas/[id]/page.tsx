@@ -11,7 +11,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { alertaService } from "@/services/alertaService";
 
 import type {
-  Alerta,
+  DetalhesAlerta,
   StatusAlerta,
 } from "@/types/alerta";
 
@@ -70,7 +70,7 @@ export default function DetalhesAlertaPage() {
 
   const id = params.id;
 
-  const [alerta, setAlerta] = useState<Alerta | null>(null);
+  const [alerta, setAlerta] = useState<DetalhesAlerta | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
 
@@ -342,7 +342,7 @@ export default function DetalhesAlertaPage() {
                   </small>
                   <p className="mb-0">
                     {alerta.localizacaoAproximada
-                      .coordinates[1].toFixed(6)}
+                      .coordinates[1].toFixed(2)}
                   </p>
                 </div>
 
@@ -352,7 +352,7 @@ export default function DetalhesAlertaPage() {
                   </small>
                   <p className="mb-0">
                     {alerta.localizacaoAproximada
-                      .coordinates[0].toFixed(6)}
+                      .coordinates[0].toFixed(2)}
                   </p>
                 </div>
 
@@ -468,6 +468,7 @@ export default function DetalhesAlertaPage() {
               </section>
             )}
 
+            {proprietario && (
             <section className="pet-card mb-4">
 
               <h2 className="h5 fw-bold mb-2">
@@ -480,14 +481,14 @@ export default function DetalhesAlertaPage() {
                 São exibidos até os 50 eventos mais recentes.
               </p>
 
-              {alerta.timeline.length === 0 ? (
+              {(alerta.timeline ?? []).length === 0 ? (
                 <p className="text-secondary">
                   Nenhuma atualização registrada.
                 </p>
               ) : (
                 <div className="alerta-timeline">
 
-                  {alerta.timeline.map((evento, index) => (
+                  {(alerta.timeline ?? []).map((evento, index) => (
                     <div
                       className="alerta-timeline-item"
                       key={`${evento.criadoEm}-${index}`}
@@ -561,6 +562,15 @@ export default function DetalhesAlertaPage() {
               )}
 
             </section>
+            )}
+
+            {!proprietario && (
+              <div className="alert alert-info">
+                <i className="bi bi-shield-lock me-2" />
+                O histórico detalhado desta ocorrência é
+                restrito ao proprietário do alerta.
+              </div>
+            )}
 
             {proprietario && (
               <section className="pet-card">

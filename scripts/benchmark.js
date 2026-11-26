@@ -1,247 +1,331 @@
-// scripts/benchmark.js
-// Mede o tempo da busca geoespacial (C1) com índice 2dsphere
-// e compara com a alternativa "ingênua" (buscar tudo e calcular
-// a distância no código).
-//
-// A ideia da comparação: mostrar que o índice geoespacial + $geoNear
-// não é enfeite — ele evita ler a coleção inteira.
-//
-// Como rodar:
-//   npm run bench
-//
-// O script cria 5.000 alertas sintéticos marcados com { bench: true },
-// mede, e apaga tudo no final. Ele NÃO mexe nos alertas reais.
-
 require('dotenv').config();
 
 const { MongoClient } = require('mongodb');
+const { randomUUID } = require('node:crypto');
+const assert = require('node:assert/strict');
 
-const uri = process.env.MONGO_URI || 'mongodb://localhost:27017';
-const dbName = process.env.MONGO_DB || 'petalerta';
+const URI = 'mongodb://127.0.0.1:27017';
 
-const TOTAL_SINTETICOS = 5000;
+const TOTAL = 5000;
 const REPETICOES = 100;
-const RAIO_METROS = 5000;
-const CENTRO = { type: 'Point', coordinates: [-60.0217, -3.119] }; // Manaus
+const AQUECIMENTO = 10;
+const RAIO = 5000;
+const LIMITE = 50;
+const SEMENTE = 2026;
 
-// Distância em metros entre dois pontos [lng, lat] (fórmula de Haversine).
+const CENTRO = {
+  type: 'Point',
+  coordinates: [-60.0217, -3.119],
+};
+
+// Gerador pseudoaleatorio reproduzivel.
+let estado = SEMENTE;
+
+function aleatorio() {
+  estado = (
+    Math.imul(1664525, estado) + 1013904223
+  ) >>> 0;
+
+  return estado / 4294967296;
+}
+
+// Distancia geoespacial pela formula de Haversine.
 function distanciaMetros([lng1, lat1], [lng2, lat2]) {
   const R = 6371000;
-  const rad = (d) => (d * Math.PI) / 180;
+  const rad = n => n * Math.PI / 180;
+
   const dLat = rad(lat2 - lat1);
   const dLng = rad(lng2 - lng1);
+
   const a =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+    Math.cos(rad(lat1)) *
+    Math.cos(rad(lat2)) *
+    Math.sin(dLng / 2) ** 2;
+
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-// Percentis: p50 (mediana), p95 e p99.
-// Usar percentis evita a mentira da média: uma consulta lenta
-// entre 100 rápidas quase não muda a média, mas aparece no p99.
-function percentis(tempos) {
-  const ordenado = [...tempos].sort((a, b) => a - b);
-  const p = (q) => ordenado[Math.min(ordenado.length - 1, Math.floor(q * ordenado.length))];
+function estatisticas(tempos) {
+  const ordenados = [...tempos].sort((a, b) => a - b);
+
+  const percentil = q =>
+    ordenados[Math.ceil(q * ordenados.length) - 1];
+
+  const meio = Math.floor(ordenados.length / 2);
+
   return {
-    p50: p(0.5),
-    p95: p(0.95),
-    p99: p(0.99),
-    max: ordenado[ordenado.length - 1],
+    media: tempos.reduce((a, b) => a + b, 0) / tempos.length,
+    p50: ordenados.length % 2
+      ? ordenados[meio]
+      : (ordenados[meio - 1] + ordenados[meio]) / 2,
+    p95: percentil(0.95),
+    p99: percentil(0.99),
+    minimo: ordenados[0],
+    maximo: ordenados[ordenados.length - 1],
   };
 }
 
-const ms = (n) => `${n.toFixed(2)} ms`;
+function localizarStats(obj) {
+  if (!obj || typeof obj !== 'object') return null;
 
-async function main() {
-  const client = new MongoClient(uri);
-  await client.connect();
-  const db = client.db(dbName);
-  const alertas = db.collection('alertas');
-
-  // -------------------------------------------------------------------------
-  // 0. Limpeza de execuções anteriores
-  // -------------------------------------------------------------------------
-  await alertas.deleteMany({ bench: true });
-
-  // Precisamos de um tutorId válido (o validador exige o campo).
-  const tutor = await db.collection('tutores').findOne({});
-  if (!tutor) {
-    console.error('[bench] nenhum tutor encontrado. Rode antes: npm run db:init');
-    process.exit(1);
+  if (
+    typeof obj.totalDocsExamined === 'number' &&
+    typeof obj.totalKeysExamined === 'number'
+  ) {
+    return obj;
   }
 
-  // -------------------------------------------------------------------------
-  // 1. Massa sintética (5.000 alertas de "encontrado" espalhados em Manaus)
-  // -------------------------------------------------------------------------
-  console.log(`[bench] inserindo ${TOTAL_SINTETICOS} alertas sintéticos...`);
+  for (const valor of Object.values(obj)) {
+    const resultado = localizarStats(valor);
 
-  const agora = Date.now();
-  let inseridos = 0;
+    if (resultado) return resultado;
+  }
 
-  for (let lote = 0; lote < TOTAL_SINTETICOS / 500; lote++) {
-    const docs = [];
+  return null;
+}
 
-    for (let i = 0; i < 500; i++) {
-      const n = lote * 500 + i;
+function localizarIndiceGeo(obj) {
+  if (!obj || typeof obj !== 'object') return false;
 
-      // Espalha os pontos em ~±0,15 grau ao redor do centro (aprox. 16 km).
-      const lng = CENTRO.coordinates[0] + (Math.random() - 0.5) * 0.3;
-      const lat = CENTRO.coordinates[1] + (Math.random() - 0.5) * 0.3;
+  if (
+    obj.indexName === 'geo_2dsphere' ||
+    obj.stage === 'GEO_NEAR_2DSPHERE'
+  ) {
+    return true;
+  }
 
-      docs.push({
-        tipo: 'encontrado', // fora do índice único parcial (que só vale para "perdido")
-        tutorId: tutor._id,
-        animalId: null,
-        especie: n % 3 === 0 ? 'gato' : 'cachorro',
-        descricao: `Alerta sintético #${n}`,
-        localizacao: { type: 'Point', coordinates: [lng, lat] },
-        localizacaoAproximada: { type: 'Point', coordinates: [lng, lat] },
+  return Object.values(obj).some(localizarIndiceGeo);
+}
+
+async function medir(funcao, tempos) {
+  const inicio = performance.now();
+  const resultado = await funcao();
+
+  tempos.push(performance.now() - inicio);
+
+  return resultado;
+}
+
+async function main() {
+  const client = new MongoClient(URI);
+
+  const nomeBanco =
+    'petalerta_benchmark_' +
+    randomUUID().replace(/-/g, '');
+
+  let db;
+  let criado = false;
+
+  try {
+    await client.connect();
+
+    db = client.db(nomeBanco);
+
+    console.log('[bench] Banco isolado:', nomeBanco);
+
+    await db.createCollection('alertas');
+    criado = true;
+
+    const alertas = db.collection('alertas');
+
+    await alertas.createIndex(
+      { localizacao: '2dsphere' },
+      { name: 'geo_2dsphere' }
+    );
+
+    const documentos = [];
+
+    for (let i = 0; i < TOTAL; i++) {
+      const lng =
+        CENTRO.coordinates[0] +
+        (aleatorio() - 0.5) * 0.3;
+
+      const lat =
+        CENTRO.coordinates[1] +
+        (aleatorio() - 0.5) * 0.3;
+
+      documentos.push({
+        _id: i + 1,
+        tipo: 'encontrado',
+        especie: i % 3 === 0 ? 'gato' : 'cachorro',
+        descricao: `Alerta sintetico ${i + 1}`,
         status: 'ativo',
-        fotos: [],
-        timeline: [],
-        criadoEm: new Date(agora - n * 1000),
-        atualizadoEm: new Date(agora - n * 1000),
-        regiao: 'manaus',
-        bench: true, // marca para apagar no final
+        localizacao: {
+          type: 'Point',
+          coordinates: [lng, lat],
+        },
       });
     }
 
-    await alertas.insertMany(docs, { ordered: false });
-    inseridos += docs.length;
-  }
+    await alertas.insertMany(documentos);
 
-  const totalColecao = await alertas.countDocuments();
-  console.log(`[bench] ${inseridos} inseridos. Coleção agora tem ${totalColecao} alertas.`);
+    console.log('[OK] Alertas sinteticos:', TOTAL);
+    console.log('[OK] Semente fixa:', SEMENTE);
 
-  // -------------------------------------------------------------------------
-  // 2. Estratégia A: $geoNear com índice 2dsphere (é a estratégia da API)
-  // -------------------------------------------------------------------------
-  async function buscaComIndice() {
-    return alertas
-      .aggregate([
-        {
-          $geoNear: {
-            near: CENTRO,
-            distanceField: 'distanciaMetros',
-            maxDistance: RAIO_METROS,
-            spherical: true,
-            query: { status: { $in: ['ativo', 'em_atendimento'] } },
-          },
-        },
-        { $limit: 50 },
-      ])
-      .toArray();
-  }
+    const filtro = {
+      status: { $in: ['ativo', 'em_atendimento'] },
+    };
 
-  // Aquecimento (primeira execução carrega páginas do disco/cache).
-  await buscaComIndice();
-
-  const temposA = [];
-  let resultadosA = 0;
-
-  for (let i = 0; i < REPETICOES; i++) {
-    const t0 = performance.now();
-    const r = await buscaComIndice();
-    temposA.push(performance.now() - t0);
-    resultadosA = r.length;
-  }
-
-  // -------------------------------------------------------------------------
-  // 3. Estratégia B: buscar todos e calcular a distância no código
-  // -------------------------------------------------------------------------
-  async function buscaSemIndice() {
-    const docs = await alertas.find({ status: { $in: ['ativo', 'em_atendimento'] } }).toArray();
-    return docs
-      .filter(
-        (d) => distanciaMetros(CENTRO.coordinates, d.localizacao.coordinates) <= RAIO_METROS
-      )
-      .slice(0, 50);
-  }
-
-  await buscaSemIndice(); // aquecimento
-
-  const temposB = [];
-
-  for (let i = 0; i < REPETICOES; i++) {
-    const t0 = performance.now();
-    await buscaSemIndice();
-    temposB.push(performance.now() - t0);
-  }
-
-  // -------------------------------------------------------------------------
-  // 4. Plano de execução (prova de que o índice é usado)
-  // -------------------------------------------------------------------------
-  const plano = await alertas
-    .aggregate([
+    const pipeline = [
       {
         $geoNear: {
+          key: 'localizacao',
           near: CENTRO,
           distanceField: 'distanciaMetros',
-          maxDistance: RAIO_METROS,
+          maxDistance: RAIO,
           spherical: true,
-          query: { status: { $in: ['ativo', 'em_atendimento'] } },
+          query: filtro,
         },
       },
-    ])
-    .explain('executionStats');
+      { $limit: LIMITE },
+    ];
 
-  // Percorre o plano para achar o estágio de índice e as métricas.
-  const texto = JSON.stringify(plano);
-  const usaGeoIndice = texto.includes('2dsphere');
-
-  // O explain de aggregation muda de formato entre versões do MongoDB
-  // (executionStats pode estar em plano.executionStats, no $cursor do 1º
-  // estágio ou dentro de $geoNearCursor). Em vez de adivinhar, procuramos
-  // o primeiro objeto que tenha totalKeysExamined.
-  function acharStats(obj) {
-    if (!obj || typeof obj !== 'object') return null;
-    if (typeof obj.totalKeysExamined === 'number') return obj;
-    for (const valor of Object.values(obj)) {
-      const achado = acharStats(valor);
-      if (achado) return achado;
+    // Estrategia A: busca geoespacial indexada.
+    async function buscaComIndice() {
+      return alertas.aggregate(pipeline).toArray();
     }
-    return null;
+
+    // Estrategia B: varredura e calculo no Node.js.
+    async function buscaConvencional() {
+      const docs = await alertas
+        .find(filtro)
+        .hint({ $natural: 1 })
+        .toArray();
+
+      return docs
+        .map(doc => ({
+          ...doc,
+          distanciaMetros: distanciaMetros(
+            CENTRO.coordinates,
+            doc.localizacao.coordinates
+          ),
+        }))
+        .filter(doc => doc.distanciaMetros <= RAIO)
+        .sort((a, b) =>
+          a.distanciaMetros - b.distanciaMetros
+        )
+        .slice(0, LIMITE);
+    }
+
+    // Aquecimento das duas estrategias.
+    for (let i = 0; i < AQUECIMENTO; i++) {
+      await buscaComIndice();
+      await buscaConvencional();
+    }
+
+    console.log('[OK] Aquecimento concluido.');
+
+    const temposA = [];
+    const temposB = [];
+
+    let resultadoA;
+    let resultadoB;
+
+    // Alterna a ordem para reduzir vies de execucao.
+    for (let i = 0; i < REPETICOES; i++) {
+      if (i % 2 === 0) {
+        resultadoA = await medir(buscaComIndice, temposA);
+        resultadoB = await medir(buscaConvencional, temposB);
+      } else {
+        resultadoB = await medir(buscaConvencional, temposB);
+        resultadoA = await medir(buscaComIndice, temposA);
+      }
+
+      assert.deepEqual(
+        resultadoA.map(doc => doc._id),
+        resultadoB.map(doc => doc._id),
+        `Resultados diferentes na repeticao ${i + 1}`
+      );
+    }
+
+    console.log('[OK] Resultados equivalentes nas 100 repeticoes.');
+
+    const planoA = await alertas
+      .aggregate(pipeline)
+      .explain('executionStats');
+
+    const planoB = await alertas
+      .find(filtro)
+      .hint({ $natural: 1 })
+      .explain('executionStats');
+
+    const statsA = localizarStats(planoA);
+    const statsB = localizarStats(planoB);
+
+    const indiceUsado = localizarIndiceGeo(planoA);
+
+    assert.equal(indiceUsado, true);
+
+    const a = estatisticas(temposA);
+    const b = estatisticas(temposB);
+
+    const arredondar = obj =>
+      Object.fromEntries(
+        Object.entries(obj).map(([k, v]) => [
+          k,
+          Number(v.toFixed(3)),
+        ])
+      );
+
+    console.log('\n===== RESULTADO DO BENCHMARK =====');
+
+    console.log('Documentos:', TOTAL);
+    console.log('Repeticoes:', REPETICOES);
+    console.log('Raio em metros:', RAIO);
+    console.log('Resultados A:', resultadoA.length);
+    console.log('Resultados B:', resultadoB.length);
+
+    console.log('\nTempos em milissegundos:');
+
+    console.table({
+      'A - 2dsphere': arredondar(a),
+      'B - Node.js': arredondar(b),
+    });
+
+    console.log(
+      'Razao B/A no p95:',
+      (b.p95 / a.p95).toFixed(2) + 'x'
+    );
+
+    console.log(
+      'Indice geoespacial utilizado:',
+      indiceUsado ? 'SIM' : 'NAO'
+    );
+
+    console.log('\n===== PLANO DE EXECUCAO =====');
+
+    console.table({
+      'A - 2dsphere': {
+        documentosExaminados:
+          statsA?.totalDocsExamined ?? 'N/D',
+        chavesExaminadas:
+          statsA?.totalKeysExamined ?? 'N/D',
+      },
+      'B - Node.js': {
+        documentosExaminados:
+          statsB?.totalDocsExamined ?? 'N/D',
+        chavesExaminadas:
+          statsB?.totalKeysExamined ?? 'N/D',
+      },
+    });
+
+    console.log('\n[OK] Benchmark concluido.');
+
+  } finally {
+    try {
+      if (criado && db.databaseName === nomeBanco) {
+        await db.dropDatabase();
+
+        console.log('[OK] Banco temporario removido.');
+      }
+    } finally {
+      await client.close();
+    }
   }
-
-  const stats = acharStats(plano);
-  const chaves = stats && stats.totalKeysExamined;
-  const docsLidos = stats && stats.totalDocsExamined;
-
-  // -------------------------------------------------------------------------
-  // 5. Relatório
-  // -------------------------------------------------------------------------
-  const a = percentis(temposA);
-  const b = percentis(temposB);
-
-  console.log('\n================ RESULTADO DO BENCHMARK ================');
-  console.log(`Alertas na coleção: ${totalColecao}`);
-  console.log(`Repetições por estratégia: ${REPETICOES}`);
-  console.log(`Raio da busca: ${RAIO_METROS} m`);
-  console.log(`Resultados retornados (A): ${resultadosA}`);
-  console.log('');
-  console.log('A) $geoNear + índice 2dsphere (o que a API usa)');
-  console.log(`   p50=${ms(a.p50)}  p95=${ms(a.p95)}  p99=${ms(a.p99)}  máx=${ms(a.max)}`);
-  console.log('');
-  console.log('B) find({status}) + cálculo de distância no Node');
-  console.log(`   p50=${ms(b.p50)}  p95=${ms(b.p95)}  p99=${ms(b.p99)}  máx=${ms(b.max)}`);
-  console.log('');
-  console.log(`Ganho no p95: ${(b.p95 / a.p95).toFixed(1)}x mais rápido`);
-  console.log(`Índice geoespacial usado: ${usaGeoIndice ? 'SIM' : 'NÃO'}`);
-  if (chaves !== undefined) {
-    console.log(`Chaves de índice examinadas: ${chaves} | Documentos examinados: ${docsLidos}`);
-  }
-  console.log('========================================================\n');
-
-  // -------------------------------------------------------------------------
-  // 6. Limpeza
-  // -------------------------------------------------------------------------
-  const removidos = await alertas.deleteMany({ bench: true });
-  console.log(`[bench] limpeza: ${removidos.deletedCount} alertas sintéticos removidos.`);
-
-  await client.close();
 }
 
-main().catch((err) => {
-  console.error('[bench] erro:', err);
-  process.exit(1);
+main().catch(erro => {
+  console.error('[ERRO]', erro.message);
+  process.exitCode = 1;
 });

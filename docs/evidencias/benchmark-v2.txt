@@ -1,0 +1,57 @@
+PETALERTA V2 - BENCHMARK GEOESPACIAL
+Data: 25/11/2026
+
+CONFIGURACAO EXPERIMENTAL
+
+Documentos sinteticos: 5000
+Repeticoes por estrategia: 100
+Aquecimento por estrategia: 10
+Semente: 2026
+Raio: 5000 metros
+Limite: 50 resultados
+
+Estrategia A:
+MongoDB $geoNear + indice 2dsphere
+
+Estrategia B:
+Varredura convencional + Haversine no Node.js
+
+RESULTADOS (ms)
+
+Metrica       A         B
+Media         4.722     25.515
+p50           4.481     24.166
+p95           7.572     37.809
+p99           9.693     43.676
+Minimo        2.438     18.454
+Maximo       10.917     44.297
+
+PLANO DE EXECUCAO
+
+Documentos examinados:
+A: 861
+B: 5000
+
+Chaves de indice examinadas:
+A: 591
+B: 0
+
+Razao B/A no p95: 4.99x
+Reducao do tempo medio: 81.5%
+Reducao de documentos examinados: 82.78%
+
+VALIDACAO
+
+Resultados por estrategia: 50
+Equivalencia: 100/100 repeticoes
+Indice geoespacial utilizado: SIM
+Banco temporario removido: SIM
+Banco principal preservado: SIM
+
+LIMITACOES
+
+Benchmark realizado em ambiente local.
+Massa de dados sintetica.
+Consulta por coordenadas exatas.
+Nao representa a latencia completa da API publica.
+Resultados dependem do ambiente de execucao.

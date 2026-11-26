@@ -3,22 +3,36 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 
-import type { Tutor } from "@/types/tutor";
+import type {
+  Tutor,
+  SessaoTutor,
+} from "@/types/tutor";
+
 import { tutorService } from "@/services/tutorService";
+
+import {
+  recuperarSessao,
+  salvarSessao,
+  limparSessao,
+  expirarSessao,
+  SESSION_EXPIRED_EVENT,
+} from "@/services/session";
 
 interface AuthContextData {
   tutor: Tutor | null;
   autenticado: boolean;
-  login: (email: string) => Promise<void>;
+  login: (
+    email: string,
+    senha: string
+  ) => Promise<void>;
   logout: () => void;
 }
-
-const SESSION_KEY = "petalerta_tutor";
 
 const AuthContext = createContext<AuthContextData | undefined>(
   undefined
@@ -28,62 +42,75 @@ const subscribe = () => () => {};
 const getClientSnapshot = () => true;
 const getServerSnapshot = () => false;
 
-function recuperarSessao(): Tutor | null {
-  try {
-    const sessao = sessionStorage.getItem(SESSION_KEY);
-
-    if (!sessao) return null;
-
-    const tutor = JSON.parse(sessao);
-
-    if (
-      typeof tutor?._id !== "string" ||
-      typeof tutor?.nome !== "string" ||
-      typeof tutor?.email !== "string"
-    ) {
-      return null;
-    }
-
-    return tutor;
-  } catch {
-    return null;
-  }
-}
-
 function AuthSession({
   children,
 }: {
   children: ReactNode;
 }) {
-  const [tutor, setTutor] = useState<Tutor | null>(
-    recuperarSessao
-  );
+  const [sessao, setSessao] =
+    useState<SessaoTutor | null>(recuperarSessao);
 
-  async function login(email: string) {
+  useEffect(() => {
+    function encerrarSessao() {
+      setSessao(null);
+    }
+
+    window.addEventListener(
+      SESSION_EXPIRED_EVENT,
+      encerrarSessao
+    );
+
+    return () => {
+      window.removeEventListener(
+        SESSION_EXPIRED_EVENT,
+        encerrarSessao
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sessao) return;
+
+    const tempoRestante = Math.max(
+      0,
+      sessao.expiraEm - Date.now()
+    );
+
+    const timer = window.setTimeout(
+      expirarSessao,
+      tempoRestante
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [sessao]);
+
+  async function login(email: string, senha: string) {
     const resposta = await tutorService.login(
-      email.trim().toLowerCase()
+      email.trim().toLowerCase(),
+      senha
     );
 
-    const tutorAutenticado = resposta.dados.tutor;
+    const novaSessao: SessaoTutor = {
+      tutor: resposta.dados.tutor,
+      token: resposta.dados.token,
+      expiraEm:
+        Date.now() + resposta.dados.expiraEm * 1000,
+    };
 
-    sessionStorage.setItem(
-      SESSION_KEY,
-      JSON.stringify(tutorAutenticado)
-    );
-
-    setTutor(tutorAutenticado);
+    salvarSessao(novaSessao);
+    setSessao(novaSessao);
   }
 
   function logout() {
-    sessionStorage.removeItem(SESSION_KEY);
-    setTutor(null);
+    limparSessao();
+    setSessao(null);
   }
 
   return (
     <AuthContext.Provider
       value={{
-        tutor,
-        autenticado: !!tutor,
+        tutor: sessao?.tutor || null,
+        autenticado: !!sessao,
         login,
         logout,
       }}

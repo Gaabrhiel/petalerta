@@ -38,7 +38,7 @@ if docker ps -a --format '{{.Names}}' | grep -qx "$MONGO"; then
 else
   echo "[infra] criando $MONGO (porta $PORTA_MONGO, volume $VOLUME)"
   docker run -d --name "$MONGO" --network "$REDE" \
-    -p "${PORTA_MONGO}:27017" \
+    -p "127.0.0.1:${PORTA_MONGO}:27017" \
     -v "${VOLUME}:/data/db" \
     mongo:7.0 >/dev/null
 fi
@@ -62,7 +62,7 @@ docker rm -f "$GUI" >/dev/null 2>&1 || true
 
 echo "[infra] subindo interface web do MongoDB (Mongo Express)"
 docker run -d --name "$GUI" --network "$REDE" \
-  -p "${PORTA_GUI}:8081" \
+  -p "127.0.0.1:${PORTA_GUI}:8081" \
   -e ME_CONFIG_MONGODB_URL="mongodb://${MONGO}:27017" \
   -e ME_CONFIG_BASICAUTH="false" \
   mongo-express:1.0.2-20 >/dev/null
@@ -73,4 +73,5 @@ echo "[infra] MongoDB ......... mongodb://localhost:${PORTA_MONGO}"
 echo "[infra] Interface web ... http://localhost:${PORTA_GUI}  (banco: petalerta)"
 echo "[infra] Terminal do banco: npm run mongo:shell"
 echo ""
-echo "[infra] Próximo passo: npm run db:init"
+echo "[infra] Banco novo: npm run db:init"
+echo "[infra] Banco existente: npm start"

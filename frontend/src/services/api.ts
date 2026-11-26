@@ -2,7 +2,13 @@ import type {
   ApiResponse,
   ApiErrorResponse,
   HealthResponse,
+  EstatisticasResponse,
 } from "@/types/api";
+
+import {
+  recuperarToken,
+  expirarSessao,
+} from "./session";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -29,6 +35,22 @@ export async function apiRequest<T, M = unknown>(
     headers.set("Content-Type", "application/json");
   }
 
+  const rotaPublica =
+    endpoint === "/login" ||
+    endpoint === "/health" ||
+    endpoint === "/estatisticas" ||
+    endpoint === "/diagnostico" ||
+    (
+      endpoint === "/tutores" &&
+      options.method === "POST"
+    );
+
+  const token = rotaPublica ? null : recuperarToken();
+
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
   let response: Response;
 
   try {
@@ -53,6 +75,10 @@ export async function apiRequest<T, M = unknown>(
     const error: Partial<ApiErrorResponse> =
       await response.json().catch(() => ({}));
 
+    if (response.status === 401 && !rotaPublica) {
+      expirarSessao();
+    }
+
     throw new ApiError(
       error.erro || "Erro ao realizar a operação.",
       response.status,
@@ -64,5 +90,11 @@ export async function apiRequest<T, M = unknown>(
 }
 
 export async function verificarConexao() {
-  return apiRequest<HealthResponse>("/health");
+  return apiRequest<HealthResponse>("/diagnostico");
+}
+
+export async function buscarEstatisticas() {
+  return apiRequest<EstatisticasResponse>(
+    "/estatisticas"
+  );
 }

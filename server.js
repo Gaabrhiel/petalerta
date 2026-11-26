@@ -10,17 +10,93 @@
 require('dotenv').config();
 
 const express = require('express');
+const {
+  pontoValido,
+  aproximarLocalizacao,
+} = require('./src/geo');
 const cors = require('cors');
-const path = require('path');
+const helmet = require('helmet');
 const { ObjectId } = require('mongodb');
 const { connect, getDb } = require('./src/db');
+const { rateLimit } = require('express-rate-limit');
+
+const {
+  gerarHash,
+  verificarSenha,
+  senhaValida,
+  gerarToken,
+  autenticar,
+  tutorPublico,
+} = require('./src/auth');
+
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 
-app.use(cors());
+// Seguranca HTTP.
+app.disable('x-powered-by');
+
+app.use(helmet());
+
+// Origens autorizadas a consumir a API pelo navegador.
+const origensPermitidas = new Set(
+  (
+    process.env.CORS_ORIGINS ||
+    'http://localhost:3001,http://127.0.0.1:3001'
+  )
+    .split(',')
+    .map(origem => origem.trim())
+    .filter(Boolean)
+);
+
+app.use(cors({
+  origin(origem, callback) {
+    if (!origem || origensPermitidas.has(origem)) {
+      return callback(null, true);
+    }
+
+    const erro = new Error('Origem nao autorizada.');
+    erro.status = 403;
+    erro.codigo = 'ORIGEM_NAO_AUTORIZADA';
+
+    return callback(erro);
+  },
+
+  methods: [
+    'GET',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+    'OPTIONS',
+  ],
+
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+  ],
+
+  credentials: false,
+  maxAge: 600,
+}));
+
 app.use(express.json({ limit: '2mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+
+// Evita armazenamento de respostas autenticadas em caches.
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+// Conexao reutilizavel para ambiente local e serverless.
+app.use('/api', async (req, res, next) => {
+  try {
+    await connect();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -54,16 +130,6 @@ const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
 // Valida se um objeto é um GeoJSON Point com duas coordenadas numéricas.
-function pontoValido(p) {
-  return (
-    p &&
-    p.type === 'Point' &&
-    Array.isArray(p.coordinates) &&
-    p.coordinates.length === 2 &&
-    Number.isFinite(Number(p.coordinates[0])) &&
-    Number.isFinite(Number(p.coordinates[1]))
-  );
-}
 
 // Cria um evento para a timeline (append-only).
 function evento(tipo, autorId, texto, extra = {}) {
@@ -83,6 +149,49 @@ function evento(tipo, autorId, texto, extra = {}) {
 app.get(
   '/api/health',
   asyncHandler(async (req, res) => {
+    await getDb().command({ ping: 1 });
+
+    ok(res, {
+      status: 'ok',
+    });
+  })
+);
+
+// Indicadores publicos da comunidade.
+app.get(
+  '/api/estatisticas',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+
+    const [tutores, animais, alertas, resolvidos] =
+      await Promise.all([
+        db.collection('tutores').countDocuments(),
+        db.collection('animais').countDocuments({
+          excluidoEm: { $exists: false },
+        }),
+        db.collection('alertas').countDocuments(),
+        db.collection('alertas').countDocuments({
+          status: 'resolvido',
+        }),
+      ]);
+
+    ok(res, {
+      tutores,
+      animais,
+      alertas,
+      resolvidos,
+    });
+  })
+);
+
+// Diagnostico disponivel somente fora da producao.
+if (
+  process.env.NODE_ENV !== 'production' &&
+  !process.env.VERCEL
+) {
+app.get(
+  '/api/diagnostico',
+  asyncHandler(async (req, res) => {
     const db = getDb();
     const [tutores, animais, alertas, notificacoes] = await Promise.all([
       db.collection('tutores').countDocuments(),
@@ -98,78 +207,172 @@ app.get(
     });
   })
 );
+}
+
 
 // ---------------------------------------------------------------------------
-// Tutores e login simplificado
+// Tutores e autenticacao segura
 // ---------------------------------------------------------------------------
 
-// Lista tutores para o seletor de login do frontend.
-app.get(
-  '/api/tutores',
-  asyncHandler(async (req, res) => {
-    const tutores = await getDb()
-      .collection('tutores')
-      .find({}, { projection: { nome: 1, email: 1, telefone: 1 } })
-      .sort({ nome: 1 })
-      .toArray();
-    ok(res, tutores);
-  })
-);
+// Limitador de tentativas de autenticacao.
+const limiteLogin = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    return falha(
+      res,
+      429,
+      'LIMITE_TENTATIVAS',
+      'Muitas tentativas. Tente novamente mais tarde.'
+    );
+  },
+});
 
-// Cadastra um tutor.
+const limiteCadastro = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    return falha(
+      res,
+      429,
+      'LIMITE_CADASTROS',
+      'Muitas tentativas de cadastro.'
+    );
+  },
+});
+
+// Cadastro seguro de tutor.
 app.post(
   '/api/tutores',
+  limiteCadastro,
   asyncHandler(async (req, res) => {
-    const { nome, email, telefone } = req.body;
+    const { nome, email, telefone, senha } = req.body || {};
 
-    if (!nome || !email) {
-      return falha(res, 400, 'VALIDACAO', 'Informe nome e e-mail.');
+    if (
+      typeof nome !== 'string' ||
+      nome.trim().length < 3 ||
+      nome.trim().length > 120 ||
+      typeof email !== 'string' ||
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      !senhaValida(senha) ||
+      (telefone !== undefined &&
+        (typeof telefone !== 'string' || telefone.length > 30))
+    ) {
+      return falha(
+        res,
+        400,
+        'VALIDACAO',
+        'Informe nome, e-mail valido e senha de pelo menos 8 caracteres.'
+      );
     }
 
     const doc = {
-      nome,
-      email: String(email).toLowerCase(),
-      telefone: telefone || '',
+      nome: nome.trim(),
+      email: email.trim().toLowerCase(),
+      telefone: telefone?.trim() || '',
+      senhaHash: await gerarHash(senha),
+      senhaAtualizadaEm: new Date(),
       criadoEm: new Date(),
     };
 
     try {
-      const r = await getDb().collection('tutores').insertOne(doc);
-      return ok(res, { _id: r.insertedId, ...doc }, 201);
+      const r = await getDb()
+        .collection('tutores')
+        .insertOne(doc);
+
+      return ok(
+        res,
+        tutorPublico({ _id: r.insertedId, ...doc }),
+        201
+      );
     } catch (e) {
       if (e.code === 11000) {
-        return falha(res, 409, 'EMAIL_EM_USO', 'Já existe um tutor com este e-mail.');
+        return falha(
+          res,
+          409,
+          'EMAIL_EM_USO',
+          'Ja existe um tutor com este e-mail.'
+        );
       }
+
       throw e;
     }
   })
 );
 
-// Login simplificado da PoC: apenas e-mail, sem senha.
-// Em produção, isso seria substituído por JWT + bcrypt (ver documento da AV2).
+// Login com e-mail, senha e JWT.
 app.post(
   '/api/login',
+  limiteLogin,
   asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    if (!email) {
-      return falha(res, 400, 'VALIDACAO', 'Informe o e-mail.');
+    const { email, senha } = req.body || {};
+
+    if (
+      typeof email !== 'string' ||
+      email.length > 254 ||
+      !senhaValida(senha)
+    ) {
+      return falha(
+        res,
+        400,
+        'VALIDACAO',
+        'Informe e-mail e senha validos.'
+      );
     }
 
     const tutor = await getDb()
       .collection('tutores')
-      .findOne({ email: String(email).toLowerCase() });
+      .findOne({
+        email: email.trim().toLowerCase(),
+      });
 
-    if (!tutor) {
-      return falha(res, 404, 'TUTOR_NAO_ENCONTRADO', 'Tutor não encontrado.');
+    if (
+      !tutor ||
+      !(await verificarSenha(senha, tutor.senhaHash))
+    ) {
+      return falha(
+        res,
+        401,
+        'CREDENCIAIS_INVALIDAS',
+        'E-mail ou senha incorretos.'
+      );
     }
 
-    ok(res, {
-      tutor: {
-        _id: tutor._id,
-        nome: tutor.nome,
-        email: tutor.email,
-      },
+    return ok(res, {
+      tutor: tutorPublico(tutor),
+      token: gerarToken(tutor),
+      tipoToken: 'Bearer',
+      expiraEm: 7200,
     });
+  })
+);
+
+// Dados do tutor autenticado.
+app.get(
+  '/api/tutores/me',
+  autenticar,
+  asyncHandler(async (req, res) => {
+    const tutor = await getDb()
+      .collection('tutores')
+      .findOne({
+        _id: oid(req.auth.tutorId),
+      });
+
+    if (!tutor) {
+      return falha(
+        res,
+        404,
+        'TUTOR_NAO_ENCONTRADO',
+        'Tutor nao encontrado.'
+      );
+    }
+
+    return ok(res, tutorPublico(tutor));
   })
 );
 
@@ -180,9 +383,12 @@ app.post(
 // Lista animais ativos (excluídos logicamente não aparecem).
 app.get(
   '/api/animais',
+  autenticar,
   asyncHandler(async (req, res) => {
-    const query = { excluidoEm: { $exists: false } };
-    if (req.query.tutorId) query.tutorId = oid(req.query.tutorId);
+    const query = {
+      tutorId: oid(req.auth.tutorId),
+      excluidoEm: { $exists: false },
+    };
 
     const animais = await getDb()
       .collection('animais')
@@ -197,8 +403,10 @@ app.get(
 // Cria um animal vinculado a um tutor.
 app.post(
   '/api/animais',
+  autenticar,
   asyncHandler(async (req, res) => {
-    const { tutorId, nome, especie, atributos, fotoUrl } = req.body;
+    const { nome, especie, atributos, fotoUrl } = req.body;
+    const tutorId = req.auth.tutorId;
 
     if (!tutorId || !nome || !especie) {
       return falha(
@@ -233,10 +441,15 @@ app.post(
 // Detalha um animal.
 app.get(
   '/api/animais/:id',
+  autenticar,
   asyncHandler(async (req, res) => {
     const animal = await getDb()
       .collection('animais')
-      .findOne({ _id: oid(req.params.id), excluidoEm: { $exists: false } });
+      .findOne({
+          _id: oid(req.params.id),
+          tutorId: oid(req.auth.tutorId),
+          excluidoEm: { $exists: false },
+        });
 
     if (!animal) {
       return falha(res, 404, 'ANIMAL_NAO_ENCONTRADO', 'Animal não encontrado.');
@@ -248,10 +461,15 @@ app.get(
 // Atualiza um animal. Bloqueia troca de espécie se houver alerta ativo.
 app.put(
   '/api/animais/:id',
+  autenticar,
   asyncHandler(async (req, res) => {
     const animal = await getDb()
       .collection('animais')
-      .findOne({ _id: oid(req.params.id), excluidoEm: { $exists: false } });
+      .findOne({
+          _id: oid(req.params.id),
+          tutorId: oid(req.auth.tutorId),
+          excluidoEm: { $exists: false },
+        });
 
     if (!animal) {
       return falha(res, 404, 'ANIMAL_NAO_ENCONTRADO', 'Animal não encontrado.');
@@ -261,14 +479,14 @@ app.put(
       const ativo = await getDb().collection('alertas').findOne({
         animalId: animal._id,
         tipo: 'perdido',
-        status: 'ativo',
+        status: { $in: ['ativo', 'em_atendimento'] },
       });
       if (ativo) {
         return falha(
           res,
           422,
           'ESPECIE_BLOQUEADA',
-          'Não é possível trocar a espécie enquanto houver alerta ativo.'
+          'Não é possível trocar a espécie enquanto houver alerta aberto.'
         );
       }
     }
@@ -282,7 +500,14 @@ app.put(
 
     await getDb()
       .collection('animais')
-      .updateOne({ _id: animal._id }, { $set: update });
+      .updateOne(
+        {
+          _id: animal._id,
+          tutorId: oid(req.auth.tutorId),
+          excluidoEm: { $exists: false },
+        },
+        { $set: update }
+      );
 
     const atualizado = await getDb()
       .collection('animais')
@@ -295,11 +520,16 @@ app.put(
 // Exclusão lógica (não apaga o documento).
 app.delete(
   '/api/animais/:id',
+  autenticar,
   asyncHandler(async (req, res) => {
     const r = await getDb()
       .collection('animais')
       .updateOne(
-        { _id: oid(req.params.id), excluidoEm: { $exists: false } },
+        {
+          _id: oid(req.params.id),
+          tutorId: oid(req.auth.tutorId),
+          excluidoEm: { $exists: false },
+        },
         { $set: { excluidoEm: new Date() } }
       );
 
@@ -324,6 +554,7 @@ async function criarNotificacoesPorProximidade(alertaEncontrado) {
     .aggregate([
       {
         $geoNear: {
+          key: 'localizacao',
           near: alertaEncontrado.localizacao,
           distanceField: 'distanciaMetros',
           maxDistance: 10000,
@@ -381,17 +612,18 @@ async function criarNotificacoesPorProximidade(alertaEncontrado) {
 // Cria alerta de perdido ou encontrado.
 app.post(
   '/api/alertas',
+  autenticar,
   asyncHandler(async (req, res) => {
     const {
       tipo,
-      tutorId,
       animalId,
       especie,
       descricao,
       localizacao,
-      localizacaoAproximada,
       fotos,
     } = req.body;
+
+    const tutorId = req.auth.tutorId;
 
     if (!['perdido', 'encontrado'].includes(tipo)) {
       return falha(
@@ -464,7 +696,7 @@ app.post(
       especie: especieFinal,
       descricao: descricao || '',
       localizacao,
-      localizacaoAproximada: localizacaoAproximada || localizacao,
+      localizacaoAproximada: aproximarLocalizacao(localizacao),
       status: 'ativo',
       fotos: Array.isArray(fotos) ? fotos : [],
       timeline: [evento('criacao', oid(tutorId), 'Alerta criado')],
@@ -483,7 +715,7 @@ app.post(
           res,
           409,
           'ALERTA_ATIVO_DUPLICADO',
-          'Este animal já possui um alerta de perdido ativo.'
+          'Este animal já possui um alerta de perdido aberto.'
         );
       }
       throw e;
@@ -510,7 +742,16 @@ app.get(
     const raio = Number(req.query.raio || 5000);
     const limite = Math.min(Number(req.query.limite || 50), 200);
 
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (
+      typeof req.query.lat !== 'string' ||
+      typeof req.query.lng !== 'string' ||
+      !req.query.lat.trim() ||
+      !req.query.lng.trim() ||
+      !pontoValido({
+        type: 'Point',
+        coordinates: [lng, lat],
+      })
+    ) {
       return falha(
         res,
         400,
@@ -519,7 +760,13 @@ app.get(
       );
     }
 
-    if (!Number.isFinite(raio) || raio <= 0) {
+    if (
+      !Number.isFinite(raio) ||
+      raio <= 0 ||
+      raio > 100000 ||
+      !Number.isInteger(limite) ||
+      limite < 1
+    ) {
       return falha(res, 400, 'VALIDACAO', 'Informe um raio em metros.');
     }
 
@@ -535,6 +782,7 @@ app.get(
       .aggregate([
         {
           $geoNear: {
+            key: 'localizacaoAproximada',
             near: { type: 'Point', coordinates: [lng, lat] },
             distanceField: 'distanciaMetros',
             maxDistance: raio,
@@ -568,14 +816,12 @@ app.get(
 // Histórico do tutor (inclui resolvidos e cancelados).
 app.get(
   '/api/alertas/historico',
+  autenticar,
   asyncHandler(async (req, res) => {
-    if (!req.query.tutorId) {
-      return falha(res, 400, 'VALIDACAO', 'Informe o tutorId.');
-    }
 
     const alertas = await getDb()
       .collection('alertas')
-      .find({ tutorId: oid(req.query.tutorId) })
+      .find({ tutorId: oid(req.auth.tutorId) })
       .sort({ criadoEm: -1 })
       .toArray();
 
@@ -586,7 +832,15 @@ app.get(
 // C2 — detalhe do alerta com timeline (append-only) do mais recente ao mais antigo.
 app.get(
   '/api/alertas/:id',
+  (req, res, next) => {
+    if (!req.headers.authorization) {
+      return next();
+    }
+
+    return autenticar(req, res, next);
+  },
   asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     const [alerta] = await getDb()
       .collection('alertas')
       .aggregate([
@@ -606,15 +860,37 @@ app.get(
       return falha(res, 404, 'ALERTA_NAO_ENCONTRADO', 'Alerta não encontrado.');
     }
 
-    ok(res, alerta);
+    const proprietario =
+      req.auth?.tutorId === String(alerta.tutorId);
+
+    if (proprietario) {
+      return ok(res, alerta);
+    }
+
+    const alertaPublico = {
+      _id: alerta._id,
+      tipo: alerta.tipo,
+      especie: alerta.especie,
+      descricao: alerta.descricao,
+      localizacaoAproximada: alerta.localizacaoAproximada,
+      status: alerta.status,
+      fotos: alerta.fotos || [],
+      criadoEm: alerta.criadoEm,
+      atualizadoEm: alerta.atualizadoEm,
+      resolvidoEm: alerta.resolvidoEm,
+    };
+
+    return ok(res, alertaPublico);
   })
 );
 
 // C4 — muda o status e registra o evento na timeline.
 app.patch(
   '/api/alertas/:id/status',
+  autenticar,
   asyncHandler(async (req, res) => {
-    const { status, tutorId, observacao } = req.body;
+    const { status, observacao } = req.body;
+    const tutorId = req.auth.tutorId;
 
     const permitidos = ['ativo', 'em_atendimento', 'resolvido', 'cancelado'];
     if (!permitidos.includes(status)) {
@@ -628,7 +904,10 @@ app.patch(
 
     const alerta = await getDb()
       .collection('alertas')
-      .findOne({ _id: oid(req.params.id) });
+      .findOne({
+        _id: oid(req.params.id),
+        tutorId: oid(req.auth.tutorId),
+      });
 
     if (!alerta) {
       return falha(res, 404, 'ALERTA_NAO_ENCONTRADO', 'Alerta não encontrado.');
@@ -668,9 +947,25 @@ app.patch(
       update.$set.resolvidoPor = tutorId ? oid(tutorId) : null;
     }
 
-    await getDb()
+    const resultado = await getDb()
       .collection('alertas')
-      .updateOne({ _id: alerta._id }, update);
+      .updateOne(
+        {
+          _id: alerta._id,
+          tutorId: oid(req.auth.tutorId),
+          status: alerta.status,
+        },
+        update
+      );
+
+    if (resultado.matchedCount === 0) {
+      return falha(
+        res,
+        409,
+        'STATUS_ALTERADO',
+        'O alerta foi alterado. Atualize a pagina.'
+      );
+    }
 
     const atualizado = await getDb()
       .collection('alertas')
@@ -683,8 +978,10 @@ app.patch(
 // Adiciona comentário ou foto na timeline (append-only).
 app.post(
   '/api/alertas/:id/eventos',
+  autenticar,
   asyncHandler(async (req, res) => {
-    const { tipo, texto, fotoUrl, tutorId } = req.body;
+    const { tipo, texto, fotoUrl } = req.body;
+    const tutorId = req.auth.tutorId;
 
     if (!['comentario', 'foto'].includes(tipo)) {
       return falha(
@@ -709,7 +1006,10 @@ app.post(
     const r = await getDb()
       .collection('alertas')
       .updateOne(
-        { _id: oid(req.params.id) },
+        {
+          _id: oid(req.params.id),
+          tutorId: oid(req.auth.tutorId),
+        },
         {
           $push: { timeline: novoEvento },
           $set: { atualizadoEm: new Date() },
@@ -730,30 +1030,64 @@ app.post(
 
 app.get(
   '/api/notificacoes',
+  autenticar,
   asyncHandler(async (req, res) => {
-    if (!req.query.tutorId) {
-      return falha(res, 400, 'VALIDACAO', 'Informe o tutorId.');
-    }
 
     const notificacoes = await getDb()
       .collection('notificacoes')
-      .find({ tutorDestinatarioId: oid(req.query.tutorId) })
+      .find({ tutorDestinatarioId: oid(req.auth.tutorId) })
       .sort({ criadaEm: -1 })
       .toArray();
 
     const naoLidas = notificacoes.filter((n) => n.status === 'nao_lida').length;
 
-    ok(res, notificacoes, 200, { naoLidas });
+    const notificacoesPublicas = notificacoes.map((n) => {
+      const distancia = n.distanciaMetros;
+
+      let faixaDistancia = 'Distancia indisponivel';
+
+      if (Number.isFinite(distancia) && distancia >= 0) {
+        if (distancia <= 1000) {
+          faixaDistancia = 'Até 1 km';
+        } else if (distancia <= 3000) {
+          faixaDistancia = 'Entre 1 e 3 km';
+        } else if (distancia <= 5000) {
+          faixaDistancia = 'Entre 3 e 5 km';
+        } else if (distancia <= 10000) {
+          faixaDistancia = 'Entre 5 e 10 km';
+        } else {
+          faixaDistancia = 'Mais de 10 km';
+        }
+      }
+
+      return {
+        _id: n._id,
+        tutorDestinatarioId: n.tutorDestinatarioId,
+        alertaEncontradoId: n.alertaEncontradoId,
+        alertaPerdidoId: n.alertaPerdidoId,
+        especie: n.especie,
+        faixaDistancia,
+        status: n.status,
+        criadaEm: n.criadaEm,
+        lidaEm: n.lidaEm,
+      };
+    });
+
+    ok(res, notificacoesPublicas, 200, { naoLidas });
   })
 );
 
 app.patch(
   '/api/notificacoes/:id/lida',
+  autenticar,
   asyncHandler(async (req, res) => {
     const r = await getDb()
       .collection('notificacoes')
       .updateOne(
-        { _id: oid(req.params.id) },
+        {
+          _id: oid(req.params.id),
+          tutorDestinatarioId: oid(req.auth.tutorId),
+        },
         { $set: { status: 'lida', lidaEm: new Date() } }
       );
 
@@ -797,15 +1131,25 @@ app.use((err, req, res, next) => {
 // Inicialização
 // ---------------------------------------------------------------------------
 
-connect()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`[api] PetAlerta rodando em http://localhost:${PORT}`);
-      console.log(`[api] frontend em http://localhost:${PORT}/`);
+// Inicializacao local.
+if (require.main === module) {
+  connect()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(
+          `[api] PetAlerta rodando em http://localhost:${PORT}`
+        );
+
+        console.log(
+          '[api] Frontend Next.js executado separadamente.'
+        );
+      });
+    })
+    .catch(() => {
+      console.error('[api] Falha ao conectar ao MongoDB.');
+      process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.error('[api] falha ao conectar no MongoDB:', err.message);
-    console.error('[api] o MongoDB está rodando? Tente: docker start petalerta-mongo');
-    process.exit(1);
-  });
+}
+
+// Exportacao para ambiente serverless.
+module.exports = app;

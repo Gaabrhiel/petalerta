@@ -7,10 +7,6 @@ import type {
 } from "@/types/tutor";
 
 export const tutorService = {
-  listar() {
-    return apiRequest<Tutor[]>("/tutores");
-  },
-
   cadastrar(dados: CadastroTutor) {
     return apiRequest<Tutor>("/tutores", {
       method: "POST",
@@ -18,10 +14,14 @@ export const tutorService = {
     });
   },
 
-  login(email: string) {
+  login(email: string, senha: string) {
     return apiRequest<LoginResponse>("/login", {
       method: "POST",
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, senha }),
     });
+  },
+
+  perfil() {
+    return apiRequest<Tutor>("/tutores/me");
   },
 };

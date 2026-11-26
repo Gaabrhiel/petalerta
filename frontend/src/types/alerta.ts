@@ -76,3 +76,14 @@ export interface MetaBusca {
   total: number;
   tempoMs: number;
 }
+
+
+export type DetalhesAlerta = Omit<
+  Alerta,
+  "tutorId" | "animalId" | "localizacao" | "timeline"
+> & Partial<
+  Pick<
+    Alerta,
+    "tutorId" | "animalId" | "localizacao" | "timeline"
+  >
+>;

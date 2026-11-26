@@ -4,7 +4,7 @@ export interface Notificacao {
   alertaEncontradoId: string;
   alertaPerdidoId: string;
   especie: string;
-  distanciaMetros: number;
+  faixaDistancia: string;
   status: "nao_lida" | "lida";
   criadaEm: string;
   lidaEm?: string;

@@ -10,12 +10,15 @@ import { useAuth } from "@/contexts/AuthContext";
 
 interface LoginForm {
   email: string;
+  senha: string;
 }
 
 export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
+
   const [erro, setErro] = useState("");
+  const [mostrarSenha, setMostrarSenha] = useState(false);
 
   const {
     register,
@@ -27,7 +30,7 @@ export default function LoginPage() {
     setErro("");
 
     try {
-      await login(dados.email);
+      await login(dados.email, dados.senha);
       router.replace("/painel");
     } catch (error) {
       setErro(
@@ -50,7 +53,7 @@ export default function LoginPage() {
       )}
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
-        <div className="mb-4">
+        <div className="mb-3">
           <label
             htmlFor="email"
             className="form-label fw-semibold"
@@ -82,13 +85,60 @@ export default function LoginPage() {
           )}
         </div>
 
+        <div className="mb-4">
+          <label
+            htmlFor="senha"
+            className="form-label fw-semibold"
+          >
+            Senha
+          </label>
+
+          <div className="input-group">
+            <input
+              id="senha"
+              type={mostrarSenha ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="Digite sua senha"
+              className={`form-control pet-input ${
+                errors.senha ? "is-invalid" : ""
+              }`}
+              {...register("senha", {
+                required: "Informe sua senha.",
+              })}
+            />
+
+            <button
+              type="button"
+              className="btn btn-outline-secondary"
+              aria-label={
+                mostrarSenha
+                  ? "Ocultar senha"
+                  : "Mostrar senha"
+              }
+              aria-pressed={mostrarSenha}
+              onClick={() => setMostrarSenha(!mostrarSenha)}
+            >
+              <i
+                className={`bi ${
+                  mostrarSenha ? "bi-eye-slash" : "bi-eye"
+                }`}
+              ></i>
+            </button>
+          </div>
+
+          {errors.senha && (
+            <div className="text-danger small mt-1">
+              {errors.senha.message}
+            </div>
+          )}
+        </div>
+
         <button
           type="submit"
           className="btn btn-pet w-100"
           disabled={isSubmitting}
         >
           <i className="bi bi-box-arrow-in-right me-2"></i>
-
           {isSubmitting ? "Entrando..." : "Entrar"}
         </button>
       </form>
@@ -101,9 +151,8 @@ export default function LoginPage() {
       </p>
 
       <div className="auth-demo-note">
-        <i className="bi bi-info-circle me-2"></i>
-        Versão acadêmica de demonstração.
-        Acesso simplificado por e-mail.
+        <i className="bi bi-shield-check me-2"></i>
+        Acesso protegido por senha.
       </div>
     </AuthLayout>
   );

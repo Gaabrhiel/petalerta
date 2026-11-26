@@ -2,6 +2,7 @@ import { apiRequest } from "./api";
 
 import type {
   Alerta,
+  DetalhesAlerta,
   CadastroAlerta,
   FiltrosBusca,
   ResultadoBusca,
@@ -58,7 +59,7 @@ export const alertaService = {
   },
 
   buscarPorId(id: string) {
-    return apiRequest<Alerta>(`/alertas/${id}`);
+    return apiRequest<DetalhesAlerta>(`/alertas/${id}`);
   },
 
   atualizarStatus(

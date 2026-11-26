@@ -14,16 +14,6 @@ import type { Notificacao } from "@/types/notificacao";
 
 type Filtro = "todas" | "nao_lida" | "lida";
 
-function formatarDistancia(metros: number) {
-  if (metros < 1000) {
-    return `${Math.round(metros)} m`;
-  }
-
-  return `${(metros / 1000).toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} km`;
-}
 
 function formatarData(data: string) {
   return new Date(data).toLocaleString("pt-BR");
@@ -365,10 +355,8 @@ export default function NotificacoesPage() {
 
                         <p className="text-success fw-semibold mb-3">
                           <i className="bi bi-geo-alt me-2" />
-                          Distância entre ocorrências:{" "}
-                          {formatarDistancia(
-                            notificacao.distanciaMetros
-                          )}
+                          Proximidade aproximada:{" "}
+                          {notificacao.faixaDistancia}
                         </p>
                       </div>
                     </div>

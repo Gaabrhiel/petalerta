@@ -2,3 +2,20 @@ node_modules/
 .env
 *.log
 .DS_Store
+
+# Variaveis de ambiente e credenciais
+.env*
+!.env.example
+.vercel/
+*.pem
+*.key
+
+# Backups do banco de dados
+backups/
+*.archive
+*.archive.gz
+*.bson
+
+# Arquivos temporarios
+*.save
+*.bak

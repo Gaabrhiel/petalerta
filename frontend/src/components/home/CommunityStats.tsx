@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { verificarConexao } from "@/services/api";
-import type { HealthResponse } from "@/types/api";
+import { buscarEstatisticas } from "@/services/api";
+import type { EstatisticasResponse } from "@/types/api";
 
 export default function CommunityStats() {
   const [dados, setDados] =
-    useState<HealthResponse["colecoes"] | null>(null);
+    useState<EstatisticasResponse | null>(null);
 
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState(false);
@@ -14,10 +14,10 @@ export default function CommunityStats() {
   useEffect(() => {
     let ativo = true;
 
-    verificarConexao()
+    buscarEstatisticas()
       .then((resposta) => {
         if (ativo) {
-          setDados(resposta.dados.colecoes);
+          setDados(resposta.dados);
         }
       })
       .catch(() => {
@@ -49,9 +49,9 @@ export default function CommunityStats() {
       icone: "bi-megaphone",
     },
     {
-      titulo: "Notificações geradas",
-      valor: dados?.notificacoes,
-      icone: "bi-bell",
+      titulo: "Alertas resolvidos",
+      valor: dados?.resolvidos,
+      icone: "bi-check-circle",
     },
   ];
 

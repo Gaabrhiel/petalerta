@@ -8,6 +8,10 @@ import AuthLayout from "@/components/auth/AuthLayout";
 import { tutorService } from "@/services/tutorService";
 import type { CadastroTutor } from "@/types/tutor";
 
+interface CadastroForm extends CadastroTutor {
+  confirmarSenha: string;
+}
+
 export default function CadastroPage() {
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState(false);
@@ -15,10 +19,11 @@ export default function CadastroPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors, isSubmitting },
-  } = useForm<CadastroTutor>();
+  } = useForm<CadastroForm>();
 
-  async function onSubmit(dados: CadastroTutor) {
+  async function onSubmit(dados: CadastroForm) {
     setErro("");
 
     try {
@@ -26,6 +31,7 @@ export default function CadastroPage() {
         nome: dados.nome.trim(),
         email: dados.email.trim().toLowerCase(),
         telefone: dados.telefone?.trim(),
+        senha: dados.senha,
       });
 
       setSucesso(true);
@@ -149,6 +155,72 @@ export default function CadastroPage() {
                 className="form-control pet-input"
                 {...register("telefone")}
               />
+            </div>
+
+            <div className="mb-3">
+              <label
+                htmlFor="senha"
+                className="form-label fw-semibold"
+              >
+                Senha
+              </label>
+
+              <input
+                id="senha"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Mínimo de 8 caracteres"
+                className={`form-control pet-input ${
+                  errors.senha ? "is-invalid" : ""
+                }`}
+                {...register("senha", {
+                  required: "Informe uma senha.",
+                  minLength: {
+                    value: 8,
+                    message: "Use pelo menos 8 caracteres.",
+                  },
+                  validate: (valor) =>
+                    new TextEncoder().encode(valor).length <= 72 ||
+                    "A senha deve ter no máximo 72 bytes.",
+                })}
+              />
+
+              {errors.senha && (
+                <div className="invalid-feedback">
+                  {errors.senha.message}
+                </div>
+              )}
+            </div>
+
+            <div className="mb-4">
+              <label
+                htmlFor="confirmarSenha"
+                className="form-label fw-semibold"
+              >
+                Confirmar senha
+              </label>
+
+              <input
+                id="confirmarSenha"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Digite a senha novamente"
+                className={`form-control pet-input ${
+                  errors.confirmarSenha ? "is-invalid" : ""
+                }`}
+                {...register("confirmarSenha", {
+                  required: "Confirme sua senha.",
+                  validate: (valor) =>
+                    valor === getValues("senha") ||
+                    "As senhas não coincidem.",
+                })}
+              />
+
+              {errors.confirmarSenha && (
+                <div className="invalid-feedback">
+                  {errors.confirmarSenha.message}
+                </div>
+              )}
             </div>
 
             <button

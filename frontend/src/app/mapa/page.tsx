@@ -288,6 +288,8 @@ export default function MapaPage() {
           <p className="text-secondary small">
             Clique no mapa para alterar o centro da pesquisa.
             Depois, clique em Buscar alertas.
+            As localizações e distâncias dos alertas são
+            aproximadas para proteger a privacidade dos tutores.
           </p>
 
           <MapaBusca
@@ -447,7 +449,7 @@ export default function MapaPage() {
 
                     <span className="fw-semibold text-success">
                       <i className="bi bi-geo-alt me-1" />
-                      {formatarDistancia(alerta.distanciaMetros)}
+                      ≈ {formatarDistancia(alerta.distanciaMetros)}
                     </span>
 
                   </div>
