@@ -64,10 +64,14 @@ async function main() {
   // -------------------------------------------------------------------------
   const colecoes = ['tutores', 'animais', 'alertas', 'notificacoes'];
 
-  const existentes = await db.listCollections(
-    { name: { $in: colecoes } },
+  const todasColecoes = await db.listCollections(
+    {},
     { nameOnly: true }
   ).toArray();
+
+  const existentes = todasColecoes.filter(
+    colecao => colecoes.includes(colecao.name)
+  );
 
   if (existentes.length > 0) {
     await client.close();

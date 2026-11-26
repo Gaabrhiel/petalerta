@@ -1,0 +1,37 @@
+PETALERTA V2.0
+AUDITORIA DO MONGODB ATLAS
+Data: 25/11/2026
+
+Banco: petalerta
+Ambiente: MongoDB Atlas
+
+RESULTADOS
+
+[OK] Conexao com MongoDB Atlas.
+[OK] Inicializacao das quatro colecoes.
+[OK] tutores: 2 documentos, 2 indices.
+[OK] animais: 3 documentos, 3 indices.
+[OK] alertas: 6 documentos, 7 indices.
+[OK] notificacoes: 2 documentos, 3 indices.
+[OK] Quatro colecoes com validadores.
+[OK] Senhas protegidas com bcrypt.
+[OK] Dois indices geoespaciais 2dsphere.
+
+Total de documentos: 13
+Total de indices: 15
+
+CORRECAO DE COMPATIBILIDADE
+
+O MongoDB Atlas apresentou uma incompatibilidade
+com o filtro $in na operacao listCollections.
+
+A filtragem foi transferida para o JavaScript,
+preservando a protecao contra inicializacao
+de bancos existentes.
+
+Banco local preservado.
+Banco na nuvem inicializado com dados demonstrativos.
+
+RESULTADO: AUDITORIA APROVADA.
+
+Observacao: testes da API hospedada ainda pendentes.
